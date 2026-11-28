@@ -17,7 +17,19 @@
 
 <table>
   <tr>
-    <td align="center" width="220px">
+    <td align="center" width="200px">
+      <a href="https://github.com/sherokiddo">
+        <img src="https://github.com/sherokiddo.png?size=110" width="100px" style="border-radius: 50%;" alt="Кирилл Брагин"/><br />
+        <sub><b>Кирилл Брагин</b></sub>
+      </a><br />
+      <sub><code>@sherokiddo</code></sub><br />
+      <p align="left"><sub>
+        <b>Научный руководитель</b><br />
+        Научное руководство<br />
+        Консультирование команды
+      </sub></p>
+    </td>
+    <td align="center" width="200px">
       <a href="https://github.com/AndreyDvornikov">
         <img src="https://github.com/AndreyDvornikov.png?size=110" width="100px" style="border-radius: 50%;" alt="Андрей Дворников"/><br />
         <sub><b>Андрей Дворников</b></sub>
@@ -28,10 +40,11 @@
         Руководство проектом<br />
         Разработка спецификаций<br />
         Code review и архитектура<br />
-        Демонстрация результатов
+        Демонстрация результатов<br />
+        R&D и специфические задачи проекта
       </sub></p>
     </td>
-    <td align="center" width="220px">
+    <td align="center" width="200px">
       <a href="https://github.com/o1egat0r">
         <img src="https://github.com/o1egat0r.png?size=110" width="100px" style="border-radius: 50%;" alt="Олег Занин"/><br />
         <sub><b>Олег Занин</b></sub>
@@ -45,7 +58,7 @@
         Оптимизация алгоритма
       </sub></p>
     </td>
-    <td align="center" width="220px">
+    <td align="center" width="200px">
       <a href="https://github.com/SilverPulse">
         <img src="https://github.com/SilverPulse.png?size=110" width="100px" style="border-radius: 50%;" alt="Богдан Шаимов"/><br />
         <sub><b>Богдан Шаимов</b></sub>
