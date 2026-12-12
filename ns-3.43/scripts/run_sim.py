@@ -14,7 +14,7 @@ from pathlib import Path
 NS3_DIR = Path(__file__).resolve().parent.parent
 
 
-def resolve_traffic(cfg: dict) -> list[tuple[int, int, float, float, float]]:
+def resolve_traffic(cfg: dict) -> list[tuple[int, int, float, float]]:
     entries = []
     for group in cfg.get("traffic", []):
         count = int(group.get("count", 1))
@@ -22,10 +22,18 @@ def resolve_traffic(cfg: dict) -> list[tuple[int, int, float, float, float]]:
         total_bytes = int(group.get("total_bytes", 0))
         interval_ms = float(group.get("interval_ms", 10.0))
         start_s = float(group.get("start_s", 0.2))
-        distance_m = float(group.get("distance_m", -1.0))
         for _ in range(count):
-            entries.append((packet_size, total_bytes, interval_ms, start_s, distance_m))
+            entries.append((packet_size, total_bytes, interval_ms, start_s))
     return entries
+
+
+def resolve_positions(topology: dict) -> list[tuple[float, float]]:
+    positions = []
+    for item in topology.get("positions", []):
+        if len(item) != 2:
+            raise ValueError(f"Ожидалась пара [x, y], получено: {item}")
+        positions.append((float(item[0]), float(item[1])))
+    return positions
 
 
 def main():
@@ -82,10 +90,21 @@ def main():
     if out_format not in {"json", "txt"}:
         parser.error(f"Недопустимый формат в конфиге: {out_format}")
 
+    topology = cfg.get("topology", {})
     radio = cfg.get("radio", {})
+
     cell_radius = (
-        args.cell_radius if args.cell_radius is not None else float(radio.get("cell_radius", 100.0))
+        args.cell_radius
+        if args.cell_radius is not None
+        else float(topology.get("cell_radius", radio.get("cell_radius", 100.0)))
     )
+    ue_speed = (
+        args.ue_speed
+        if args.ue_speed is not None
+        else float(topology.get("ue_speed", radio.get("ue_speed", 0.0)))
+    )
+    positions = resolve_positions(topology)
+
     tx_power = (
         args.tx_power if args.tx_power is not None else float(radio.get("tx_power_dbm", 43.0))
     )
@@ -95,11 +114,12 @@ def main():
     pathloss = args.pathloss or radio.get("pathloss", "logdistance")
     if pathloss not in {"friis", "logdistance", "okumura"}:
         parser.error(f"Недопустимая модель затухания pathloss: {pathloss}")
-    ue_speed = args.ue_speed if args.ue_speed is not None else float(radio.get("ue_speed", 0.0))
 
     traffic_entries = resolve_traffic(cfg)
     if traffic_entries:
         ues = len(traffic_entries)
+    elif positions:
+        ues = len(positions)
     else:
         ues = args.ues if args.ues is not None else int(cfg.get("ues", 3))
 
@@ -114,7 +134,7 @@ def main():
     else:
         out_name = f"{scheduler}_ues{ues}_seed{seed}.{out_format}"
 
-    traffic_tmp_path = None
+    tmp_files = []
     try:
         cmd_parts = [
             scenario,
@@ -135,17 +155,27 @@ def main():
             with tempfile.NamedTemporaryFile(
                 mode="w", suffix=".txt", delete=False, encoding="utf-8"
             ) as tmp:
-                for pkt_sz, total_b, interval_ms, start_s, dist_m in traffic_entries:
-                    tmp.write(f"{pkt_sz} {total_b} {interval_ms} {start_s} {dist_m}\n")
-                traffic_tmp_path = tmp.name
-            cmd_parts.append(f"--trafficFile={traffic_tmp_path}")
+                for pkt_sz, total_b, interval_ms, start_s in traffic_entries:
+                    tmp.write(f"{pkt_sz} {total_b} {interval_ms} {start_s}\n")
+                tmp_files.append(tmp.name)
+            cmd_parts.append(f"--trafficFile={tmp.name}")
+
+        if positions:
+            with tempfile.NamedTemporaryFile(
+                mode="w", suffix=".txt", delete=False, encoding="utf-8"
+            ) as tmp:
+                for x, y in positions:
+                    tmp.write(f"{x} {y}\n")
+                tmp_files.append(tmp.name)
+            cmd_parts.append(f"--positionsFile={tmp.name}")
 
         cmd_str = " ".join(cmd_parts)
         print(f'Running: ./ns3 run "{cmd_str}"')
         subprocess.run(["./ns3", "run", cmd_str], cwd=NS3_DIR, check=True)
     finally:
-        if traffic_tmp_path and os.path.exists(traffic_tmp_path):
-            os.remove(traffic_tmp_path)
+        for path in tmp_files:
+            if os.path.exists(path):
+                os.remove(path)
 
 
 if __name__ == "__main__":

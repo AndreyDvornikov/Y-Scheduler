@@ -80,7 +80,8 @@
 ```text
 Y-Scheduler/
 ├── docs/
-│   └── SPEC_SRPT.md                       # Спецификация базового планировщика SRPT
+│   ├── SPEC_SRPT.md                       # Спецификация базового планировщика SRPT
+│   └── SPEC_SCRIPTS.md                    # Спецификация запуска и настройки сценариев
 ├── ns-3.43/
 │   ├── scripts/
 │   │   ├── run_sim.py                     # Обёртка запуска симуляций (CLI и TOML)
@@ -111,4 +112,6 @@ python3 ns-3.43/scripts/run_sim.py --scheduler rr --ues 4 --sim-time 2.0 --seed 
 - `--scheduler` — планировщик (`rr`, `pf`, `srpt`);
 - `--ues`, `--sim-time`, `--seed` — число абонентов, длительность (сек) и `RngRun`;
 - `--format`, `--output` — формат (`json`, `txt`) и имя выходного файла в `ns-3.43/scratch/`.
+
+Подробное описание формата TOML-конфигов, параметров радиосреды и трафика приведено в [docs/SPEC_SCRIPTS.md](docs/SPEC_SCRIPTS.md).
 

@@ -3,12 +3,20 @@ sim_time = 2.0
 seed = 1
 format = "json"
 
-[radio]
+[topology]
 cell_radius = 500.0
+ue_speed = 0.0
+positions = [
+  [50.0, 0.0],
+  [0.0, 50.0],
+  [-50.0, 0.0],
+  [400.0, 0.0],
+]
+
+[radio]
 tx_power_dbm = 43.0
 bw_rb = 25
 pathloss = "logdistance"
-ue_speed = 0.0
 
 [[traffic]]
 count = 3
@@ -16,7 +24,6 @@ packet_size = 128
 total_bytes = 12800
 interval_ms = 5.0
 start_s = 0.2
-distance_m = 50.0
 
 [[traffic]]
 count = 1
@@ -24,4 +31,3 @@ packet_size = 1400
 total_bytes = 560000
 interval_ms = 2.0
 start_s = 0.2
-distance_m = 400.0
