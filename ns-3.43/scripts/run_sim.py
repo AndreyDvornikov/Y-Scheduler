@@ -14,7 +14,7 @@ from pathlib import Path
 NS3_DIR = Path(__file__).resolve().parent.parent
 
 
-def resolve_traffic(cfg: dict) -> list[tuple[int, int, float, float]]:
+def resolve_traffic(cfg: dict) -> list[tuple[int, int, float, float, float]]:
     entries = []
     for group in cfg.get("traffic", []):
         count = int(group.get("count", 1))
@@ -22,8 +22,9 @@ def resolve_traffic(cfg: dict) -> list[tuple[int, int, float, float]]:
         total_bytes = int(group.get("total_bytes", 0))
         interval_ms = float(group.get("interval_ms", 10.0))
         start_s = float(group.get("start_s", 0.2))
+        distance_m = float(group.get("distance_m", -1.0))
         for _ in range(count):
-            entries.append((packet_size, total_bytes, interval_ms, start_s))
+            entries.append((packet_size, total_bytes, interval_ms, start_s, distance_m))
     return entries
 
 
@@ -47,6 +48,22 @@ def main():
         default=None,
         help="Имя выходного файла в scratch/ (с расширением или без)",
     )
+    parser.add_argument("--cell-radius", type=float, default=None, help="Радиус соты (м)")
+    parser.add_argument("--tx-power", type=float, default=None, help="Мощность eNodeB (dBm)")
+    parser.add_argument(
+        "--bw-rb",
+        type=int,
+        default=None,
+        choices=[6, 15, 25, 50, 75, 100],
+        help="Ширина полосы в RB",
+    )
+    parser.add_argument(
+        "--pathloss",
+        default=None,
+        choices=["friis", "logdistance", "okumura"],
+        help="Модель затухания сигнала",
+    )
+    parser.add_argument("--ue-speed", type=float, default=None, help="Скорость абонентов (м/с)")
     args = parser.parse_args()
 
     cfg = {}
@@ -64,6 +81,21 @@ def main():
     out_format = args.out_format or cfg.get("format", "json")
     if out_format not in {"json", "txt"}:
         parser.error(f"Недопустимый формат в конфиге: {out_format}")
+
+    radio = cfg.get("radio", {})
+    cell_radius = (
+        args.cell_radius if args.cell_radius is not None else float(radio.get("cell_radius", 100.0))
+    )
+    tx_power = (
+        args.tx_power if args.tx_power is not None else float(radio.get("tx_power_dbm", 43.0))
+    )
+    bw_rb = args.bw_rb if args.bw_rb is not None else int(radio.get("bw_rb", 25))
+    if bw_rb not in {6, 15, 25, 50, 75, 100}:
+        parser.error(f"Недопустимая ширина полосы bw_rb: {bw_rb}")
+    pathloss = args.pathloss or radio.get("pathloss", "logdistance")
+    if pathloss not in {"friis", "logdistance", "okumura"}:
+        parser.error(f"Недопустимая модель затухания pathloss: {pathloss}")
+    ue_speed = args.ue_speed if args.ue_speed is not None else float(radio.get("ue_speed", 0.0))
 
     traffic_entries = resolve_traffic(cfg)
     if traffic_entries:
@@ -92,14 +124,19 @@ def main():
             f"--RngRun={seed}",
             f"--outputFile={out_name}",
             f"--outputFormat={out_format}",
+            f"--cellRadius={cell_radius}",
+            f"--txPowerDbm={tx_power}",
+            f"--dlBandwidth={bw_rb}",
+            f"--pathloss={pathloss}",
+            f"--ueSpeed={ue_speed}",
         ]
 
         if traffic_entries:
             with tempfile.NamedTemporaryFile(
                 mode="w", suffix=".txt", delete=False, encoding="utf-8"
             ) as tmp:
-                for pkt_sz, total_b, interval_ms, start_s in traffic_entries:
-                    tmp.write(f"{pkt_sz} {total_b} {interval_ms} {start_s}\n")
+                for pkt_sz, total_b, interval_ms, start_s, dist_m in traffic_entries:
+                    tmp.write(f"{pkt_sz} {total_b} {interval_ms} {start_s} {dist_m}\n")
                 traffic_tmp_path = tmp.name
             cmd_parts.append(f"--trafficFile={traffic_tmp_path}")
 
