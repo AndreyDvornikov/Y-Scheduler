@@ -1,27 +1,44 @@
 """
-Скрипт для запуска сценариев с указанными флагами.
+Скрипт для запуска сценариев с указанными флагами или TOML-конфигом.
 
 Дворников Андрей, 2026
 """
 
 import argparse
+import os
 import subprocess
+import tempfile
+import tomllib
 from pathlib import Path
 
 NS3_DIR = Path(__file__).resolve().parent.parent
 
 
+def resolve_traffic(cfg: dict) -> list[tuple[int, int, float, float]]:
+    entries = []
+    for group in cfg.get("traffic", []):
+        count = int(group.get("count", 1))
+        packet_size = int(group["packet_size"])
+        total_bytes = int(group.get("total_bytes", 0))
+        interval_ms = float(group.get("interval_ms", 10.0))
+        start_s = float(group.get("start_s", 0.2))
+        for _ in range(count):
+            entries.append((packet_size, total_bytes, interval_ms, start_s))
+    return entries
+
+
 def main():
     parser = argparse.ArgumentParser(description="Запуск сценария ns-3")
-    parser.add_argument("--scenario", default="scratch/scenario-compare")
-    parser.add_argument("--scheduler", default="rr", choices=["rr", "pf", "srpt"])
-    parser.add_argument("--ues", type=int, default=3)
-    parser.add_argument("--sim-time", type=float, default=5.0)
-    parser.add_argument("--seed", type=int, default=1, help="Номер прогона RngRun")
+    parser.add_argument("--config", default=None, help="Путь к TOML-конфигу сценария")
+    parser.add_argument("--scenario", default=None)
+    parser.add_argument("--scheduler", default=None, choices=["rr", "pf", "srpt"])
+    parser.add_argument("--ues", type=int, default=None)
+    parser.add_argument("--sim-time", type=float, default=None)
+    parser.add_argument("--seed", type=int, default=None, help="Номер прогона RngRun")
     parser.add_argument(
         "--format",
         dest="out_format",
-        default="json",
+        default=None,
         choices=["json", "txt"],
         help="Формат вывода метрик (по SPEC_GUI.md)",
     )
@@ -32,28 +49,66 @@ def main():
     )
     args = parser.parse_args()
 
-    if args.output:
-        out_path = Path(args.output)
-        if out_path.suffix in {".json", ".txt"} and out_path.suffix != f".{args.out_format}":
-            parser.error(
-                f"Расширение файла '{out_path.suffix}' не совпадает с --format {args.out_format}"
-            )
-        out_name = args.output if out_path.suffix else f"{args.output}.{args.out_format}"
+    cfg = {}
+    if args.config:
+        with open(args.config, "rb") as f:
+            cfg = tomllib.load(f)
+
+    scenario = args.scenario or cfg.get("scenario", "scratch/scenario-compare")
+    scheduler = args.scheduler or cfg.get("scheduler", "rr")
+    if scheduler not in {"rr", "pf", "srpt"}:
+        parser.error(f"Недопустимый планировщик в конфиге: {scheduler}")
+
+    sim_time = args.sim_time if args.sim_time is not None else float(cfg.get("sim_time", 5.0))
+    seed = args.seed if args.seed is not None else int(cfg.get("seed", 1))
+    out_format = args.out_format or cfg.get("format", "json")
+    if out_format not in {"json", "txt"}:
+        parser.error(f"Недопустимый формат в конфиге: {out_format}")
+
+    traffic_entries = resolve_traffic(cfg)
+    if traffic_entries:
+        ues = len(traffic_entries)
     else:
-        out_name = f"{args.scheduler}_ues{args.ues}_seed{args.seed}.{args.out_format}"
+        ues = args.ues if args.ues is not None else int(cfg.get("ues", 3))
 
-    cmd_str = (
-        f"{args.scenario} "
-        f"--scheduler={args.scheduler} "
-        f"--numUes={args.ues} "
-        f"--simTime={args.sim_time} "
-        f"--RngRun={args.seed} "
-        f"--outputFile={out_name} "
-        f"--outputFormat={args.out_format}"
-    )
+    output_arg = args.output or cfg.get("output")
+    if output_arg:
+        out_path = Path(output_arg)
+        if out_path.suffix in {".json", ".txt"} and out_path.suffix != f".{out_format}":
+            parser.error(
+                f"Расширение файла '{out_path.suffix}' не совпадает с --format {out_format}"
+            )
+        out_name = output_arg if out_path.suffix else f"{output_arg}.{out_format}"
+    else:
+        out_name = f"{scheduler}_ues{ues}_seed{seed}.{out_format}"
 
-    print(f'Running: ./ns3 run "{cmd_str}"')
-    subprocess.run(["./ns3", "run", cmd_str], cwd=NS3_DIR, check=True)
+    traffic_tmp_path = None
+    try:
+        cmd_parts = [
+            scenario,
+            f"--scheduler={scheduler}",
+            f"--numUes={ues}",
+            f"--simTime={sim_time}",
+            f"--RngRun={seed}",
+            f"--outputFile={out_name}",
+            f"--outputFormat={out_format}",
+        ]
+
+        if traffic_entries:
+            with tempfile.NamedTemporaryFile(
+                mode="w", suffix=".txt", delete=False, encoding="utf-8"
+            ) as tmp:
+                for pkt_sz, total_b, interval_ms, start_s in traffic_entries:
+                    tmp.write(f"{pkt_sz} {total_b} {interval_ms} {start_s}\n")
+                traffic_tmp_path = tmp.name
+            cmd_parts.append(f"--trafficFile={traffic_tmp_path}")
+
+        cmd_str = " ".join(cmd_parts)
+        print(f'Running: ./ns3 run "{cmd_str}"')
+        subprocess.run(["./ns3", "run", cmd_str], cwd=NS3_DIR, check=True)
+    finally:
+        if traffic_tmp_path and os.path.exists(traffic_tmp_path):
+            os.remove(traffic_tmp_path)
 
 
 if __name__ == "__main__":
