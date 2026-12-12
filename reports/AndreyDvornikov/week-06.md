@@ -16,7 +16,7 @@ python3 ns-3.43/scripts/run_sim.py --scheduler rr --ues 3 --sim-time 1.0 --seed 
 
 ```mermaid
 flowchart LR
-    RH["RemoteHost (UdpClient)"] -->|P2P 10Gb/s| PGW["PGW / EPC"]
+    RH["Сервер трафика (UdpClient)"] -->|P2P 10Gb/s| PGW["PGW / EPC"]
     PGW --> eNB["eNodeB"]
     eNB -->|Downlink LTE| UE["Абоненты (PacketSink)"]
 ```
@@ -43,4 +43,4 @@ flowchart LR
 
 Добавил в сценарий сбор временных рядов пропускной способности и задержки пакетов по каждому терминалу с шагом 0.1 секунды. На стороне приёмников трассировка PacketSink фиксирует объём принятых данных и задержку доставки по меткам времени в заголовке SeqTsHeader. После завершения симуляции результаты сохраняются в каталог `ns-3.43/scratch/` в формате json или txt в соответствии со спецификацией `docs/SPEC_GUI.md`.
 
-Проверил генерацию обоих форматов на конфиге `ns-3.43/scripts/configs/mixed.toml` с планировщиком SRPT. Выходные файлы успешно сформированы и содержат временные ряды throughput и delay по всем четырём абонентам. По итогам доработки составил спецификацию `docs/SPEC_SCRIPTS.md`, обновил `README.md` и добавил `ns-3.43/scratch/scenario-compare.cc` в отслеживаемые файлы репозитория.
+Проверил генерацию обоих форматов на конфиге `ns-3.43/scripts/configs/mixed.toml` с планировщиком SRPT. Выходные файлы успешно сформированы и содержат временные ряды throughput и delay по всем четырём абонентам.
