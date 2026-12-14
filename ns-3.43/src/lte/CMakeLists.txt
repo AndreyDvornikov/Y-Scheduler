@@ -142,6 +142,7 @@ set(source_files
     model/rem-spectrum-phy.cc
     model/rr-ff-mac-scheduler.cc
     model/simple-ue-component-carrier-manager.cc
+    model/srpt-ff-mac-scheduler.cc
     model/tdbet-ff-mac-scheduler.cc
     model/tdmt-ff-mac-scheduler.cc
     model/tdtbfq-ff-mac-scheduler.cc
@@ -273,6 +274,7 @@ set(header_files
     model/rem-spectrum-phy.h
     model/rr-ff-mac-scheduler.h
     model/simple-ue-component-carrier-manager.h
+    model/srpt-ff-mac-scheduler.h
     model/tdbet-ff-mac-scheduler.h
     model/tdmt-ff-mac-scheduler.h
     model/tdtbfq-ff-mac-scheduler.h

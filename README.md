@@ -74,3 +74,44 @@
     </td>
   </tr>
 </table>
+
+## Структура репозитория
+
+```text
+Y-Scheduler/
+├── docs/
+│   ├── SPEC_SRPT.md                       # Спецификация базового планировщика SRPT
+│   └── SPEC_SCRIPTS.md                    # Спецификация запуска и настройки сценариев
+├── ns-3.43/
+│   ├── scripts/
+│   │   ├── run_sim.py                     # Обёртка запуска симуляций (CLI и TOML)
+│   │   └── configs/mixed.toml             # Пример конфига со смешанным трафиком
+│   ├── scratch/scenario-compare.cc        # Сценарий сравнения RR, PF и SRPT
+│   └── src/lte/model/srpt-ff-mac-scheduler.{h,cc}
+└── reports/                               # Еженедельные отчёты и презентации команды
+```
+
+## Запуск симуляций
+
+Сценарий сравнения планировщиков запускается через `ns-3.43/scripts/run_sim.py` из корня проекта или из `ns-3.43/`.
+
+Запуск по TOML-конфигу (с возможностью переопределения флагов из командной строки):
+
+```bash
+python3 ns-3.43/scripts/run_sim.py --config ns-3.43/scripts/configs/mixed.toml --scheduler srpt
+```
+
+Запуск напрямую через флаги CLI:
+
+```bash
+python3 ns-3.43/scripts/run_sim.py --scheduler rr --ues 4 --sim-time 2.0 --seed 1 --format json
+```
+
+Основные параметры:
+- `--config` — путь к TOML-конфигу с секциями `[radio]` и `[[traffic]]`;
+- `--scheduler` — планировщик (`rr`, `pf`, `srpt`);
+- `--ues`, `--sim-time`, `--seed` — число абонентов, длительность (сек) и `RngRun`;
+- `--format`, `--output` — формат (`json`, `txt`) и имя выходного файла в `ns-3.43/scratch/`.
+
+Подробное описание формата TOML-конфигов, параметров радиосреды и трафика приведено в [docs/SPEC_SCRIPTS.md](docs/SPEC_SCRIPTS.md).
+
