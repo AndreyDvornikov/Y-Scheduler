@@ -27,11 +27,16 @@ namespace ns3
  * \brief Implements the SCHED SAP and CSCHED SAP for a Shortest Remaining Processing Time
  * (SRPT) scheduler
  *
- * In the downlink the users are served in ascending order of the amount of data left in their
- * RLC buffers (transmission + retransmission + status PDU, summed over all logical channels).
- * Each user gets as many resource block groups as needed to empty its queue; the remaining
- * RBGs go to the next user. HARQ retransmissions keep the highest priority. The uplink is
- * scheduled as in the round robin scheduler.
+ * In the downlink the users are served in ascending order of the estimated time to empty
+ * their RLC queues: $T_{rem} = M_i / R_i$, where $M_i$ is the total remaining bytes
+ * (transmission + retransmission + status PDU, summed over all logical channels) and
+ * $R_i$ is the full-bandwidth transport block rate derived from the wideband CQI and
+ * transmission mode. Each user gets as many resource block groups as needed to empty its
+ * queue; the remaining RBGs go to the next user. HARQ retransmissions keep the highest
+ * priority. The uplink is scheduled as in the round robin scheduler.
+ *
+ * Tie-breaking when $T_{rem}$ values are equal: smaller $M_i$ first, then by RNTI, then
+ * by LCID. No timestamp-based FIFO ordering is used.
  *
  * This class implements the interface defined by the FfMacScheduler abstract class
  */
