@@ -20,6 +20,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -46,9 +47,17 @@ struct MetricsCollector
     std::vector<double> timePoints;
     std::vector<std::vector<double>> throughputMbps;
     std::vector<std::vector<double>> delayMs;
+    std::vector<std::vector<double>> bufferOccupancyBytes;
+    std::vector<std::vector<double>> bufferBasedThroughputMbps;
     std::vector<uint64_t> binRxBytes;
     std::vector<double> binDelaySumMs;
     std::vector<uint64_t> binDelayCount;
+    std::vector<uint32_t> curBufBytes;
+    std::vector<double> lastBufUpdateS;
+    std::vector<double> binActiveTimeS;
+    std::vector<double> totalActiveTimeS;
+    std::vector<double> binBufByteS;
+    std::map<uint16_t, uint32_t> rntiToUe;
 
     void Init(uint32_t n, double interval)
     {
@@ -56,11 +65,55 @@ struct MetricsCollector
         intervalS = interval;
         throughputMbps.assign(n, {});
         delayMs.assign(n, {});
+        bufferOccupancyBytes.assign(n, {});
+        bufferBasedThroughputMbps.assign(n, {});
         binRxBytes.assign(n, 0);
         binDelaySumMs.assign(n, 0.0);
         binDelayCount.assign(n, 0);
+        curBufBytes.assign(n, 0);
+        lastBufUpdateS.assign(n, 0.0);
+        binActiveTimeS.assign(n, 0.0);
+        totalActiveTimeS.assign(n, 0.0);
+        binBufByteS.assign(n, 0.0);
     }
 };
+
+void
+OnBufferOccupancy(MetricsCollector* col, uint16_t rnti, uint8_t /*lcid*/, uint32_t bytes)
+{
+    auto it = col->rntiToUe.find(rnti);
+    if (it == col->rntiToUe.end())
+    {
+        return;
+    }
+    const uint32_t u = it->second;
+    const double nowS = Simulator::Now().GetSeconds();
+    const double dt = nowS - col->lastBufUpdateS[u];
+    if (dt > 0.0 && col->curBufBytes[u] > 0)
+    {
+        col->binActiveTimeS[u] += dt;
+        col->totalActiveTimeS[u] += dt;
+        col->binBufByteS[u] += static_cast<double>(col->curBufBytes[u]) * dt;
+    }
+    col->lastBufUpdateS[u] = nowS;
+    col->curBufBytes[u] = bytes;
+}
+
+void
+ConnectRlcBufferTraces(MetricsCollector* col, NetDeviceContainer ueLteDevs)
+{
+    for (uint32_t u = 0; u < ueLteDevs.GetN(); ++u)
+    {
+        Ptr<LteUeNetDevice> ueDev = DynamicCast<LteUeNetDevice>(ueLteDevs.Get(u));
+        if (ueDev && ueDev->GetRrc())
+        {
+            col->rntiToUe[ueDev->GetRrc()->GetRnti()] = u;
+        }
+    }
+    Config::ConnectWithoutContext(
+        "/NodeList/*/DeviceList/*/LteEnbRrc/UeMap/*/DataRadioBearerMap/*/LteRlc/BufferOccupancy",
+        MakeBoundCallback(&OnBufferOccupancy, col));
+}
 
 void
 OnRxPacket(MetricsCollector* col, uint32_t ueIdx, Ptr<const Packet> packet, const Address&)
@@ -86,8 +139,19 @@ SampleMetrics(MetricsCollector* col, double simTime)
 
     for (uint32_t u = 0; u < col->numUes; ++u)
     {
+        const double dt = nowS - col->lastBufUpdateS[u];
+        if (dt > 0.0 && col->curBufBytes[u] > 0)
+        {
+            col->binActiveTimeS[u] += dt;
+            col->totalActiveTimeS[u] += dt;
+            col->binBufByteS[u] += static_cast<double>(col->curBufBytes[u]) * dt;
+        }
+        col->lastBufUpdateS[u] = nowS;
+
         double thr = 0.0;
         double dly = 0.0;
+        double bufOcc = 0.0;
+        double bufThr = 0.0;
         if (nowS > 0.0)
         {
             thr = (static_cast<double>(col->binRxBytes[u]) * 8.0) / (col->intervalS * 1e6);
@@ -95,12 +159,22 @@ SampleMetrics(MetricsCollector* col, double simTime)
             {
                 dly = col->binDelaySumMs[u] / static_cast<double>(col->binDelayCount[u]);
             }
+            bufOcc = col->binBufByteS[u] / col->intervalS;
+            if (col->binActiveTimeS[u] > 0.0)
+            {
+                bufThr =
+                    (static_cast<double>(col->binRxBytes[u]) * 8.0) / (col->binActiveTimeS[u] * 1e6);
+            }
         }
         col->throughputMbps[u].push_back(thr);
         col->delayMs[u].push_back(dly);
+        col->bufferOccupancyBytes[u].push_back(bufOcc);
+        col->bufferBasedThroughputMbps[u].push_back(bufThr);
         col->binRxBytes[u] = 0;
         col->binDelaySumMs[u] = 0.0;
         col->binDelayCount[u] = 0;
+        col->binActiveTimeS[u] = 0.0;
+        col->binBufByteS[u] = 0.0;
     }
 
     if (nowS + col->intervalS <= simTime + 1e-9)
@@ -174,7 +248,9 @@ WriteJsonMetrics(const std::string& path,
     };
 
     writeMetric("throughput", "Mbps", col.throughputMbps, true);
-    writeMetric("delay", "ms", col.delayMs, false);
+    writeMetric("delay", "ms", col.delayMs, true);
+    writeMetric("buffer_occupancy", "bytes", col.bufferOccupancyBytes, true);
+    writeMetric("buffer_based_throughput", "Mbps", col.bufferBasedThroughputMbps, false);
 
     out << "  }\n";
     out << "}\n";
@@ -194,13 +270,14 @@ WriteTxtMetrics(const std::string& path,
 
     out << std::fixed << std::setprecision(3);
     out << "# scheduler: " << ToUpper(schedulerName) << "\n";
-    out << "time\tue\tthroughput\tdelay\n";
+    out << "time\tue\tthroughput\tdelay\tbuffer_occupancy\tbuffer_based_throughput\n";
     for (size_t i = 0; i < col.timePoints.size(); ++i)
     {
         for (uint32_t u = 0; u < col.numUes; ++u)
         {
             out << col.timePoints[i] << "\tUE_" << (u + 1) << "\t" << col.throughputMbps[u][i]
-                << "\t" << col.delayMs[u][i] << "\n";
+                << "\t" << col.delayMs[u][i] << "\t" << col.bufferOccupancyBytes[u][i] << "\t"
+                << col.bufferBasedThroughputMbps[u][i] << "\n";
         }
     }
     return true;
@@ -507,6 +584,7 @@ main(int argc, char* argv[])
     }
 
     serverApps.Start(MilliSeconds(100));
+    Simulator::Schedule(MilliSeconds(50), &ConnectRlcBufferTraces, &metrics, ueLteDevs);
     Simulator::Schedule(Seconds(0.0), &SampleMetrics, &metrics, simTime);
 
     Simulator::Stop(Seconds(simTime));
@@ -517,7 +595,13 @@ main(int argc, char* argv[])
     for (uint32_t u = 0; u < serverApps.GetN(); ++u)
     {
         Ptr<PacketSink> sink = DynamicCast<PacketSink>(serverApps.Get(u));
-        std::cout << "  UE_" << (u + 1) << " rxBytes=" << sink->GetTotalRx() << "\n";
+        const uint64_t rxBytes = sink->GetTotalRx();
+        const double activeS = metrics.totalActiveTimeS[u];
+        const double bbtMbps =
+            (activeS > 0.0) ? (static_cast<double>(rxBytes) * 8.0) / (activeS * 1e6) : 0.0;
+        std::cout << "  UE_" << (u + 1) << " rxBytes=" << rxBytes
+                  << " activeBufTime=" << std::fixed << std::setprecision(4) << activeS
+                  << "s bufferBasedThroughput=" << std::setprecision(3) << bbtMbps << " Mbps\n";
     }
 
     if (!outputFile.empty())

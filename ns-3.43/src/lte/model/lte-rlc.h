@@ -176,6 +176,7 @@ class LteRlc : public Object // SimpleRefCount<LteRlc>
      * transmission.
      */
     TracedCallback<Ptr<const Packet>> m_txDropTrace;
+    TracedCallback<uint16_t, uint8_t, uint32_t> m_bufferOccupancyTrace;
 };
 
 /**

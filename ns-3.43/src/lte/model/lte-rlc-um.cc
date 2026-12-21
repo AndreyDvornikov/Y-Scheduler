@@ -141,6 +141,7 @@ LteRlcUm::DoTransmitPdcpPdu(Ptr<Packet> p)
 
     /** Report Buffer Status */
     DoReportBufferStatus();
+    m_bufferOccupancyTrace(m_rnti, m_lcid, m_txBufferSize);
     m_rbsTimer.Cancel();
 }
 
@@ -422,6 +423,7 @@ LteRlcUm::DoNotifyTxOpportunity(LteMacSapUser::TxOpportunityParameters txOpParam
     params.componentCarrierId = txOpParams.componentCarrierId;
 
     NS_LOG_INFO("Forward RLC PDU to MAC Layer");
+    m_bufferOccupancyTrace(m_rnti, m_lcid, m_txBufferSize);
     m_macSapProvider->TransmitPdu(params);
 
     if (!m_txBuffer.empty())

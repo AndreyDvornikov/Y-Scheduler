@@ -834,9 +834,42 @@ SrptFfMacScheduler::DoSchedDlTriggerReq(
                                              req.m_rlcRetransmissionQueueSize +
                                              req.m_rlcStatusPduSize;
     }
-    m_rlcBufferReq.sort(
-        [&remainingBytesPerRnti](const FfMacSchedSapProvider::SchedDlRlcBufferReqParameters& a,
-                                 const FfMacSchedSapProvider::SchedDlRlcBufferReqParameters& b) {
+
+    std::map<uint16_t, double> remainingTimePerRnti;
+    for (const auto& [rnti, remBytes] : remainingBytesPerRnti)
+    {
+        int mcs = 0;
+        auto itCqi = m_p10CqiRxed.find(rnti);
+        if (itCqi != m_p10CqiRxed.end())
+        {
+            mcs = m_amc->GetMcsFromCqi(itCqi->second);
+        }
+
+        uint8_t nLayer = 1;
+        auto itTxMode = m_uesTxMode.find(rnti);
+        if (itTxMode != m_uesTxMode.end())
+        {
+            nLayer = TransmissionModesLayers::TxMode2LayerNum(itTxMode->second);
+            if (nLayer == 0)
+            {
+                nLayer = 1;
+            }
+        } 
+        const uint32_t tbBytesFullBw =
+            static_cast<uint32_t>(m_amc->GetDlTbSizeFromMcs(mcs, m_cschedCellConfig.m_dlBandwidth) / 8);
+        const double rateBytesPerTti = static_cast<double>(std::max<uint32_t>(1, tbBytesFullBw * nLayer));
+        remainingTimePerRnti[rnti] = static_cast<double>(remBytes) / rateBytesPerTti;
+    }
+        m_rlcBufferReq.sort(
+        [&remainingTimePerRnti, &remainingBytesPerRnti](
+            const FfMacSchedSapProvider::SchedDlRlcBufferReqParameters& a,
+            const FfMacSchedSapProvider::SchedDlRlcBufferReqParameters& b) {
+            const double ta = remainingTimePerRnti.at(a.m_rnti);
+            const double tb = remainingTimePerRnti.at(b.m_rnti);
+            if (ta != tb)
+            {
+                return ta < tb;
+            }
             const uint32_t ra = remainingBytesPerRnti.at(a.m_rnti);
             const uint32_t rb = remainingBytesPerRnti.at(b.m_rnti);
             if (ra != rb)

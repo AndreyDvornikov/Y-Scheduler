@@ -92,22 +92,27 @@ LteRlc::~LteRlc()
 TypeId
 LteRlc::GetTypeId()
 {
-    static TypeId tid = TypeId("ns3::LteRlc")
-                            .SetParent<Object>()
-                            .SetGroupName("Lte")
-                            .AddTraceSource("TxPDU",
-                                            "PDU transmission notified to the MAC.",
-                                            MakeTraceSourceAccessor(&LteRlc::m_txPdu),
-                                            "ns3::LteRlc::NotifyTxTracedCallback")
-                            .AddTraceSource("RxPDU",
-                                            "PDU received.",
-                                            MakeTraceSourceAccessor(&LteRlc::m_rxPdu),
-                                            "ns3::LteRlc::ReceiveTracedCallback")
-                            .AddTraceSource("TxDrop",
-                                            "Trace source indicating a packet "
-                                            "has been dropped before transmission",
-                                            MakeTraceSourceAccessor(&LteRlc::m_txDropTrace),
-                                            "ns3::Packet::TracedCallback");
+    static TypeId tid =
+        TypeId("ns3::LteRlc")
+            .SetParent<Object>()
+            .SetGroupName("Lte")
+            .AddTraceSource("TxPDU",
+                            "PDU transmission notified to the MAC.",
+                            MakeTraceSourceAccessor(&LteRlc::m_txPdu),
+                            "ns3::LteRlc::NotifyTxTracedCallback")
+            .AddTraceSource("RxPDU",
+                            "PDU received.",
+                            MakeTraceSourceAccessor(&LteRlc::m_rxPdu),
+                            "ns3::LteRlc::ReceiveTracedCallback")
+            .AddTraceSource("TxDrop",
+                            "Trace source indicating a packet "
+                            "has been dropped before transmission",
+                            MakeTraceSourceAccessor(&LteRlc::m_txDropTrace),
+                            "ns3::Packet::TracedCallback")
+            .AddTraceSource("BufferOccupancy",
+                            "Current RLC transmit buffer occupancy in bytes.",
+                            MakeTraceSourceAccessor(&LteRlc::m_bufferOccupancyTrace),
+                            "ns3::LteRlc::NotifyTxTracedCallback");
     return tid;
 }
 
