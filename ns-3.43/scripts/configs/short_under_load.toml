@@ -1,0 +1,28 @@
+scheduler = "rr"
+sim_time = 2.0
+seed = 1
+format = "json"
+
+[topology]
+cell_radius = 200.0
+ue_speed = 0.0
+positions = [[50.0, 0.0], [0.0, 100.0], [-70.0, 0.0], [100.0, 0.0]]
+
+[radio]
+tx_power_dbm = 43.0
+bw_rb = 15
+pathloss = "logdistance"
+
+[[traffic]]
+count = 3
+packet_size = 128
+total_bytes = 12800
+interval_ms = 3.0
+start_s = 0.6
+
+[[traffic]]
+count = 2
+packet_size = 1400
+total_bytes = 0
+interval_ms = 0.8
+start_s = 0.2
