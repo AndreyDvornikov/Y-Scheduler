@@ -1,13 +1,13 @@
 scheduler = "rr"
-sim_time = 2.0
+sim_time = 10.0
 seed = 1
 format = "json"
 
 [topology]
+positions = [[50.0, 0.0], [0.0, 100.0], [-70.0, 0.0], [100.0, 0.0], [45.0,45.0]]d
+
 cell_radius = 200.0
 ue_speed = 0.0
-positions = [[50.0, 0.0], [0.0, 100.0], [-70.0, 0.0], [100.0, 0.0]]
-
 [radio]
 tx_power_dbm = 43.0
 bw_rb = 15
