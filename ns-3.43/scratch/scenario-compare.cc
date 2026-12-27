@@ -57,12 +57,30 @@ struct MetricsCollector
     std::vector<double> binActiveTimeS;
     std::vector<double> totalActiveTimeS;
     std::vector<double> binBufByteS;
+    std::vector<double> ueDistanceM;
+    std::vector<uint64_t> ueExpectedBytes;
+    std::vector<uint64_t> ueTotalRxBytes;
+    std::vector<double> ueStartS;
+    std::vector<double> ueFirstRxS;
+    std::vector<double> ueDoneS;
     std::map<uint16_t, uint32_t> rntiToUe;
 
-    void Init(uint32_t n, double interval)
+    uint16_t dlBandwidthRb = 25;
+    double trafficStartMinS = 0.0;
+    Ptr<LteAmc> amc;
+    uint64_t totalAllocatedPrb = 0;
+    uint64_t totalTbBytes = 0;
+    uint64_t mcsSum = 0;
+    uint64_t mcsCount = 0;
+    uint64_t activeTtiCount = 0;
+    int64_t lastScheduledTti = -1;
+
+    void Init(uint32_t n, double interval, uint16_t bwRb)
     {
         numUes = n;
         intervalS = interval;
+        dlBandwidthRb = bwRb;
+        amc = CreateObject<LteAmc>();
         throughputMbps.assign(n, {});
         delayMs.assign(n, {});
         bufferOccupancyBytes.assign(n, {});
@@ -75,8 +93,61 @@ struct MetricsCollector
         binActiveTimeS.assign(n, 0.0);
         totalActiveTimeS.assign(n, 0.0);
         binBufByteS.assign(n, 0.0);
+        ueDistanceM.assign(n, 0.0);
+        ueExpectedBytes.assign(n, 0);
+        ueTotalRxBytes.assign(n, 0);
+        ueStartS.assign(n, 0.0);
+        ueFirstRxS.assign(n, -1.0);
+        ueDoneS.assign(n, -1.0);
     }
 };
+
+uint32_t
+EstimatePrbFromTb(Ptr<LteAmc> amc, uint8_t mcs, uint16_t tbBytes, uint16_t maxRb)
+{
+    if (!amc || tbBytes == 0)
+    {
+        return 0;
+    }
+    for (uint16_t prb = 1; prb <= maxRb; ++prb)
+    {
+        if (static_cast<uint32_t>(amc->GetDlTbSizeFromMcs(mcs, prb) / 8) >= tbBytes)
+        {
+            return prb;
+        }
+    }
+    return maxRb;
+}
+
+void
+OnDlScheduling(MetricsCollector* col, DlSchedulingCallbackInfo info)
+{
+    const int64_t ttiKey =
+        static_cast<int64_t>(info.frameNo) * 10 + static_cast<int64_t>(info.subframeNo);
+    if (ttiKey != col->lastScheduledTti && (info.sizeTb1 > 0 || info.sizeTb2 > 0))
+    {
+        col->lastScheduledTti = ttiKey;
+        col->activeTtiCount += 1;
+    }
+
+    uint32_t prb1 = 0;
+    uint32_t prb2 = 0;
+    if (info.sizeTb1 > 0)
+    {
+        prb1 = EstimatePrbFromTb(col->amc, info.mcsTb1, info.sizeTb1, col->dlBandwidthRb);
+        col->totalTbBytes += info.sizeTb1;
+        col->mcsSum += info.mcsTb1;
+        col->mcsCount += 1;
+    }
+    if (info.sizeTb2 > 0)
+    {
+        prb2 = EstimatePrbFromTb(col->amc, info.mcsTb2, info.sizeTb2, col->dlBandwidthRb);
+        col->totalTbBytes += info.sizeTb2;
+        col->mcsSum += info.mcsTb2;
+        col->mcsCount += 1;
+    }
+    col->totalAllocatedPrb += std::max(prb1, prb2);
+}
 
 void
 OnBufferOccupancy(MetricsCollector* col, uint16_t rnti, uint8_t /*lcid*/, uint32_t bytes)
@@ -118,7 +189,19 @@ ConnectRlcBufferTraces(MetricsCollector* col, NetDeviceContainer ueLteDevs)
 void
 OnRxPacket(MetricsCollector* col, uint32_t ueIdx, Ptr<const Packet> packet, const Address&)
 {
-    col->binRxBytes[ueIdx] += packet->GetSize();
+    const double nowS = Simulator::Now().GetSeconds();
+    const uint32_t sz = packet->GetSize();
+    col->binRxBytes[ueIdx] += sz;
+    col->ueTotalRxBytes[ueIdx] += sz;
+    if (col->ueFirstRxS[ueIdx] < 0.0)
+    {
+        col->ueFirstRxS[ueIdx] = nowS;
+    }
+    if (col->ueExpectedBytes[ueIdx] > 0 && col->ueDoneS[ueIdx] < 0.0 &&
+        col->ueTotalRxBytes[ueIdx] >= col->ueExpectedBytes[ueIdx])
+    {
+        col->ueDoneS[ueIdx] = nowS;
+    }
     SeqTsHeader seqTs;
     if (packet->PeekHeader(seqTs) > 0)
     {
@@ -217,7 +300,67 @@ WriteJsonMetrics(const std::string& path,
     out << "  \"metadata\": {\n";
     out << "    \"scheduler\": \"" << ToUpper(schedulerName) << "\",\n";
     out << "    \"num_ues\": " << col.numUes << ",\n";
-    out << "    \"sim_time_s\": " << simTime << "\n";
+    out << "    \"sim_time_s\": " << simTime << ",\n";
+    out << "    \"bw_rb\": " << col.dlBandwidthRb << "\n";
+    out << "  },\n";
+    out << "  \"summary\": {\n";
+
+    uint64_t sumRxBytes = 0;
+    double sumActiveS = 0.0;
+    double sumThrMbps = 0.0;
+    double sumDelayMs = 0.0;
+    size_t delaySamples = 0;
+    double sumBufBytes = 0.0;
+    size_t bufSamples = 0;
+    for (uint32_t u = 0; u < col.numUes; ++u)
+    {
+        sumRxBytes += col.ueTotalRxBytes[u];
+        sumActiveS += col.totalActiveTimeS[u];
+        for (size_t i = 0; i < col.throughputMbps[u].size(); ++i)
+        {
+            if (i < col.delayMs[u].size() && col.delayMs[u][i] > 0.0)
+            {
+                sumDelayMs += col.delayMs[u][i];
+                delaySamples += 1;
+            }
+            if (i < col.bufferOccupancyBytes[u].size())
+            {
+                sumBufBytes += col.bufferOccupancyBytes[u][i];
+                bufSamples += 1;
+            }
+        }
+    }
+    const double activeWinS = std::max(0.001, simTime - col.trafficStartMinS);
+    sumThrMbps = (static_cast<double>(sumRxBytes) * 8.0) / (activeWinS * 1e6);
+    const double avgDelayMs = delaySamples > 0 ? (sumDelayMs / static_cast<double>(delaySamples)) : 0.0;
+    const double avgBufBytes = bufSamples > 0 ? (sumBufBytes / static_cast<double>(bufSamples)) : 0.0;
+    double perceivedSum = 0.0;
+    uint32_t perceivedCnt = 0;
+    for (uint32_t u = 0; u < col.numUes; ++u)
+    {
+        if (col.totalActiveTimeS[u] > 0.0)
+        {
+            perceivedSum += (static_cast<double>(col.ueTotalRxBytes[u]) * 8.0) / (col.totalActiveTimeS[u] * 1e6);
+            perceivedCnt += 1;
+        }
+    }
+    const double avgPerceivedMbps = perceivedCnt > 0 ? (perceivedSum / static_cast<double>(perceivedCnt)) : 0.0;
+    const double totalAvailPrb = activeWinS * 1000.0 * static_cast<double>(col.dlBandwidthRb);
+    const double rbUsage = totalAvailPrb > 0.0 ? (static_cast<double>(col.totalAllocatedPrb) / totalAvailPrb) : 0.0;
+    const double avgMcs = col.mcsCount > 0 ? (static_cast<double>(col.mcsSum) / static_cast<double>(col.mcsCount)) : 0.0;
+    const double tbUsage = col.totalAllocatedPrb > 0 ? (static_cast<double>(sumRxBytes) / static_cast<double>(col.totalAllocatedPrb)) : 0.0;
+    const double tbSizePerPrb = col.totalAllocatedPrb > 0 ? (static_cast<double>(col.totalTbBytes) / static_cast<double>(col.totalAllocatedPrb)) : 0.0;
+
+    out << "    \"total_throughput_mbps\": " << sumThrMbps << ",\n";
+    out << "    \"avg_delay_ms\": " << avgDelayMs << ",\n";
+    out << "    \"avg_buffer_occupancy_bytes\": " << avgBufBytes << ",\n";
+    out << "    \"perceived_throughput_mbps\": " << avgPerceivedMbps << ",\n";
+    out << "    \"rb_usage\": " << std::setprecision(4) << rbUsage << std::setprecision(3) << ",\n";
+    out << "    \"avg_mcs\": " << avgMcs << ",\n";
+    out << "    \"tb_usage\": " << tbUsage << ",\n";
+    out << "    \"tb_size_per_prb\": " << tbSizePerPrb << ",\n";
+    out << "    \"total_allocated_prb\": " << col.totalAllocatedPrb << ",\n";
+    out << "    \"total_rx_bytes\": " << sumRxBytes << "\n";
     out << "  },\n";
     out << "  \"metrics\": {\n";
 
@@ -391,6 +534,11 @@ main(int argc, char* argv[])
     uint16_t dlBandwidth = 25;
     std::string pathloss = "logdistance";
     double ueSpeed = 0.0;
+    uint32_t rlcBufferBytes = 0;
+    std::string p2pDataRate = "10Gb/s";
+    double p2pDelayMs = 10.0;
+    bool macTraces = false;
+    std::string flowsOutput;
 
     CommandLine cmd(__FILE__);
     cmd.AddValue("scheduler", "Планировщик (rr, pf, srpt)", scheduler);
@@ -405,6 +553,11 @@ main(int argc, char* argv[])
     cmd.AddValue("dlBandwidth", "Ширина полосы в RB (6, 15, 25, 50, 75, 100)", dlBandwidth);
     cmd.AddValue("pathloss", "Модель затухания (friis, logdistance, okumura)", pathloss);
     cmd.AddValue("ueSpeed", "Скорость перемещения UE (м/с)", ueSpeed);
+    cmd.AddValue("rlcBufferBytes", "Размер буфера RLC UM в байтах (0 = по умолчанию)", rlcBufferBytes);
+    cmd.AddValue("p2pDataRate", "Скорость канала PGW-RemoteHost", p2pDataRate);
+    cmd.AddValue("p2pDelayMs", "Задержка канала PGW-RemoteHost (мс)", p2pDelayMs);
+    cmd.AddValue("macTraces", "Включить выгрузку DlMacStats.txt (0/1)", macTraces);
+    cmd.AddValue("flowsOutput", "Файл CSV со временем завершения потоков (опционально)", flowsOutput);
     cmd.Parse(argc, argv);
 
     std::vector<UeTrafficConfig> ueTraffic;
@@ -445,6 +598,10 @@ main(int argc, char* argv[])
     }
 
     Config::SetDefault("ns3::LteEnbPhy::TxPower", DoubleValue(txPowerDbm));
+    if (rlcBufferBytes > 0)
+    {
+        Config::SetDefault("ns3::LteRlcUm::MaxTxBufferSize", UintegerValue(rlcBufferBytes));
+    }
 
     Ptr<LteHelper> lteHelper = CreateObject<LteHelper>();
     Ptr<PointToPointEpcHelper> epcHelper = CreateObject<PointToPointEpcHelper>();
@@ -463,9 +620,9 @@ main(int argc, char* argv[])
     internet.Install(remoteHostContainer);
 
     PointToPointHelper p2ph;
-    p2ph.SetDeviceAttribute("DataRate", DataRateValue(DataRate("10Gb/s")));
+    p2ph.SetDeviceAttribute("DataRate", DataRateValue(DataRate(p2pDataRate)));
     p2ph.SetDeviceAttribute("Mtu", UintegerValue(1500));
-    p2ph.SetChannelAttribute("Delay", TimeValue(MilliSeconds(10)));
+    p2ph.SetChannelAttribute("Delay", TimeValue(MilliSeconds(static_cast<uint64_t>(p2pDelayMs))));
     NetDeviceContainer internetDevices = p2ph.Install(pgw, remoteHost);
 
     Ipv4AddressHelper ipv4h;
@@ -503,17 +660,22 @@ main(int argc, char* argv[])
     Ptr<ListPositionAllocator> uePosAlloc = CreateObject<ListPositionAllocator>();
     Ptr<UniformRandomVariable> randR = CreateObject<UniformRandomVariable>();
     Ptr<UniformRandomVariable> randAngle = CreateObject<UniformRandomVariable>();
+    std::vector<double> initDistancesM(numUes, 0.0);
     for (uint32_t u = 0; u < numUes; ++u)
     {
         if (u < fixedPositions.size())
         {
             uePosAlloc->Add(fixedPositions[u]);
+            initDistancesM[u] = std::hypot(fixedPositions[u].x, fixedPositions[u].y);
         }
         else
         {
             const double dist = cellRadius * std::sqrt(randR->GetValue(0.0, 1.0));
             const double angle = randAngle->GetValue(0.0, 2.0 * M_PI);
-            uePosAlloc->Add(Vector(dist * std::cos(angle), dist * std::sin(angle), 0.0));
+            const double x = dist * std::cos(angle);
+            const double y = dist * std::sin(angle);
+            uePosAlloc->Add(Vector(x, y, 0.0));
+            initDistancesM[u] = dist;
         }
     }
 
@@ -553,7 +715,27 @@ main(int argc, char* argv[])
     lteHelper->Attach(ueLteDevs, enbLteDevs.Get(0));
 
     MetricsCollector metrics;
-    metrics.Init(numUes, 0.1);
+    metrics.Init(numUes, 0.1, dlBandwidth);
+    double minStart = 1e9;
+    for (uint32_t u = 0; u < numUes; ++u)
+    {
+        metrics.ueDistanceM[u] = initDistancesM[u];
+        metrics.ueStartS[u] = ueTraffic[u].startS;
+        metrics.ueExpectedBytes[u] = ueTraffic[u].totalBytes;
+        minStart = std::min(minStart, ueTraffic[u].startS);
+    }
+    metrics.trafficStartMinS = (numUes > 0) ? minStart : 0.0;
+
+    Ptr<LteEnbNetDevice> enbDev = DynamicCast<LteEnbNetDevice>(enbLteDevs.Get(0));
+    if (enbDev && enbDev->GetMac())
+    {
+        enbDev->GetMac()->TraceConnectWithoutContext(
+            "DlScheduling", MakeBoundCallback(&OnDlScheduling, &metrics));
+    }
+    if (macTraces)
+    {
+        lteHelper->EnableMacTraces();
+    }
 
     uint16_t dlPort = 1100;
     ApplicationContainer serverApps;
@@ -623,6 +805,30 @@ main(int argc, char* argv[])
             return 1;
         }
         std::cout << "Saved metrics: " << outPath << "\n";
+    }
+
+    if (!flowsOutput.empty())
+    {
+        const std::string flowsPath = ResolveOutputPath(flowsOutput);
+        std::ofstream fout(flowsPath);
+        if (!fout.is_open())
+        {
+            std::cerr << "Не удалось записать flows CSV: " << flowsPath << "\n";
+            Simulator::Destroy();
+            return 1;
+        }
+        fout << std::fixed << std::setprecision(4);
+        fout << "ue,distance_m,flow_bytes,start_s,first_rx_s,done_s,received_bytes,fct_s\n";
+        for (uint32_t u = 0; u < numUes; ++u)
+        {
+            const double doneS = metrics.ueDoneS[u];
+            const double fctS = (doneS >= 0.0) ? (doneS - metrics.ueStartS[u]) : -1.0;
+            fout << (u + 1) << ',' << metrics.ueDistanceM[u] << ',' << metrics.ueExpectedBytes[u]
+                 << ',' << metrics.ueStartS[u] << ',' << metrics.ueFirstRxS[u] << ',' << doneS
+                 << ',' << metrics.ueTotalRxBytes[u] << ',' << fctS << '\n';
+        }
+        fout.close();
+        std::cout << "Saved flows: " << flowsPath << "\n";
     }
 
     Simulator::Destroy();

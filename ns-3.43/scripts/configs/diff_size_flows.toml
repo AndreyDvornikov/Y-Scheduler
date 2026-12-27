@@ -1,0 +1,57 @@
+scheduler = "srpt"
+sim_time = 7.0
+seed = 1
+format = "json"
+mac_traces = true
+
+[topology]
+cell_radius = 10000.0
+ue_speed = 0.0
+positions = [
+    [10000.0, 0.0],
+    [1000.0, 0.0],
+    [1000.0, 0.0],
+    [1000.0, 0.0],
+]
+
+[radio]
+tx_power_dbm = 30.0
+bw_rb = 25
+pathloss = "friis"
+rlc_buffer_bytes = 20971520
+
+[p2p]
+data_rate = "100Gb/s"
+delay_ms = 1.0
+
+# UE_1: 10000 м (слабый канал), поток 500 КБ
+[[traffic]]
+count = 1
+packet_size = 1000
+total_bytes = 500000
+interval_ms = 0.02
+start_s = 1.0
+
+# UE_2: 1000 м, поток 500 КБ
+[[traffic]]
+count = 1
+packet_size = 1000
+total_bytes = 500000
+interval_ms = 0.02
+start_s = 1.0
+
+# UE_3: 1000 м, поток 1.5 МБ
+[[traffic]]
+count = 1
+packet_size = 1000
+total_bytes = 1500000
+interval_ms = 0.02
+start_s = 1.0
+
+# UE_4: 1000 м, поток 5.0 МБ
+[[traffic]]
+count = 1
+packet_size = 1000
+total_bytes = 5000000
+interval_ms = 0.02
+start_s = 1.0

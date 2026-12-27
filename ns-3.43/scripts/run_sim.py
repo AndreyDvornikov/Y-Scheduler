@@ -8,7 +8,10 @@ import argparse
 import os
 import subprocess
 import tempfile
-import tomllib
+try:
+    import tomllib
+except ModuleNotFoundError:
+    import tomli as tomllib
 from pathlib import Path
 
 NS3_DIR = Path(__file__).resolve().parent.parent
@@ -72,6 +75,11 @@ def main():
         help="Модель затухания сигнала",
     )
     parser.add_argument("--ue-speed", type=float, default=None, help="Скорость абонентов (м/с)")
+    parser.add_argument("--rlc-buffer-bytes", type=int, default=None, help="Размер буфера RLC UM (байт)")
+    parser.add_argument("--p2p-data-rate", default=None, help="Скорость канала PGW-RemoteHost")
+    parser.add_argument("--p2p-delay-ms", type=float, default=None, help="Задержка канала PGW-RemoteHost (мс)")
+    parser.add_argument("--mac-traces", action="store_true", help="Включить выгрузку DlMacStats.txt")
+    parser.add_argument("--flows-output", default=None, help="CSV со временем завершения потоков")
     args = parser.parse_args()
 
     cfg = {}
@@ -115,6 +123,21 @@ def main():
     if pathloss not in {"friis", "logdistance", "okumura"}:
         parser.error(f"Недопустимая модель затухания pathloss: {pathloss}")
 
+    rlc_buffer_bytes = (
+        args.rlc_buffer_bytes
+        if args.rlc_buffer_bytes is not None
+        else int(radio.get("rlc_buffer_bytes", cfg.get("rlc_buffer_bytes", 0)))
+    )
+    p2p_cfg = cfg.get("p2p", {})
+    p2p_data_rate = args.p2p_data_rate or p2p_cfg.get("data_rate", "10Gb/s")
+    p2p_delay_ms = (
+        args.p2p_delay_ms
+        if args.p2p_delay_ms is not None
+        else float(p2p_cfg.get("delay_ms", 10.0))
+    )
+    mac_traces = args.mac_traces or bool(cfg.get("mac_traces", False))
+    flows_output = args.flows_output or cfg.get("flows_output")
+
     traffic_entries = resolve_traffic(cfg)
     if traffic_entries:
         ues = len(traffic_entries)
@@ -149,7 +172,13 @@ def main():
             f"--dlBandwidth={bw_rb}",
             f"--pathloss={pathloss}",
             f"--ueSpeed={ue_speed}",
+            f"--rlcBufferBytes={rlc_buffer_bytes}",
+            f"--p2pDataRate={p2p_data_rate}",
+            f"--p2pDelayMs={p2p_delay_ms}",
+            f"--macTraces={1 if mac_traces else 0}",
         ]
+        if flows_output:
+            cmd_parts.append(f"--flowsOutput={flows_output}")
 
         if traffic_entries:
             with tempfile.NamedTemporaryFile(
