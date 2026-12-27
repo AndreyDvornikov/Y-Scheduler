@@ -693,6 +693,7 @@ SrptFfMacScheduler::DoSchedDlTriggerReq(
                     // HARQ retx cannot be performed on this TTI -> store it
                     dlInfoListUntxed.push_back(m_dlInfoListBuffered.at(i));
                     NS_LOG_INFO(this << " No resource for this retx -> buffer it");
+                    continue;
                 }
             }
             // retrieve RLC PDU list for retx TBsize and update DCI
@@ -856,7 +857,7 @@ SrptFfMacScheduler::DoSchedDlTriggerReq(
             }
         } 
         const uint32_t tbBytesFullBw =
-            static_cast<uint32_t>(m_amc->GetDlTbSizeFromMcs(mcs, m_cschedCellConfig.m_dlBandwidth) / 8);
+            static_cast<uint32_t>(m_amc->GetDlTbSizeFromMcs(mcs, rbgNum * rbgSize) / 8);
         const double rateBytesPerTti = static_cast<double>(std::max<uint32_t>(1, tbBytesFullBw * nLayer));
         remainingTimePerRnti[rnti] = static_cast<double>(remBytes) / rateBytesPerTti;
     }
@@ -1775,20 +1776,12 @@ SrptFfMacScheduler::UpdateDlRlcBufferInfo(uint16_t rnti, uint8_t lcid, uint16_t 
             }
             else if ((*it).m_rlcTransmissionQueueSize > 0)
             {
-                uint32_t rlcOverhead;
-                if (lcid == 1)
+                uint32_t minHeader = (lcid == 1) ? 4 : 2;
+                if (size <= minHeader)
                 {
-                    // for SRB1 (using RLC AM) it's better to
-                    // overestimate RLC overhead rather than
-                    // underestimate it and risk unneeded
-                    // segmentation which increases delay
-                    rlcOverhead = 4;
+                    return;
                 }
-                else
-                {
-                    // minimum RLC overhead due to header
-                    rlcOverhead = 2;
-                }
+                uint32_t rlcOverhead = (lcid <= 2) ? minHeader : 0;
                 // update transmission queue
                 if ((*it).m_rlcTransmissionQueueSize <= size - rlcOverhead)
                 {
